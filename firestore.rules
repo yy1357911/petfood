@@ -1,0 +1,409 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Health check document for startup getDocFromServer check
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'yy1357911@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidRawUsage(ru) {
+      return ru is map
+        && ru.keys().hasAll(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && ru.keys().hasOnly(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && ru.chicken_jerky is int && ru.chicken_jerky >= 10 && ru.chicken_jerky <= 1000
+        && ru.chicken_sweetpotato is int && ru.chicken_sweetpotato >= 10 && ru.chicken_sweetpotato <= 1000
+        && ru.dried_anchovies is int && ru.dried_anchovies >= 10 && ru.dried_anchovies <= 1000
+        && ru.chicken_pumpkin is int && ru.chicken_pumpkin >= 10 && ru.chicken_pumpkin <= 1000;
+    }
+
+    function isValidStockCounts(sc) {
+      return sc is map
+        && sc.keys().hasAll(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && sc.keys().hasOnly(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && sc.chicken_jerky is int && sc.chicken_jerky >= 0 && sc.chicken_jerky <= 9999
+        && sc.chicken_sweetpotato is int && sc.chicken_sweetpotato >= 0 && sc.chicken_sweetpotato <= 9999
+        && sc.dried_anchovies is int && sc.dried_anchovies >= 0 && sc.dried_anchovies <= 9999
+        && sc.chicken_pumpkin is int && sc.chicken_pumpkin >= 0 && sc.chicken_pumpkin <= 9999;
+    }
+
+    function isValidSiteCopy(copy) {
+      return copy is map
+        && copy.keys().hasAll([
+          'announcementText',
+          'brandName',
+          'heroKicker',
+          'heroTitle',
+          'heroDescription',
+          'heroImageUrl',
+          'confirmationNotice'
+        ])
+        && copy.keys().hasOnly([
+          'announcementText',
+          'brandName',
+          'heroKicker',
+          'heroTitle',
+          'heroDescription',
+          'heroImageUrl',
+          'confirmationNotice'
+        ])
+        && copy.announcementText is string && copy.announcementText.size() >= 1 && copy.announcementText.size() <= 150
+        && copy.brandName is string && copy.brandName.size() >= 1 && copy.brandName.size() <= 60
+        && copy.heroKicker is string && copy.heroKicker.size() <= 120
+        && copy.heroTitle is string && copy.heroTitle.size() >= 1 && copy.heroTitle.size() <= 120
+        && copy.heroDescription is string && copy.heroDescription.size() <= 400
+        && copy.heroImageUrl is string && copy.heroImageUrl.size() <= 1000
+        && copy.confirmationNotice is string && copy.confirmationNotice.size() >= 1 && copy.confirmationNotice.size() <= 300;
+    }
+
+    function isValidProductOverrideItem(item) {
+      return item is map
+        && item.keys().hasAll(['name', 'subtitle', 'ingredients', 'petSuitability', 'imageUrl'])
+        && item.keys().hasOnly(['name', 'subtitle', 'ingredients', 'petSuitability', 'imageUrl'])
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 60
+        && item.subtitle is string && item.subtitle.size() <= 200
+        && item.ingredients is string && item.ingredients.size() <= 120
+        && item.petSuitability is string && item.petSuitability.size() <= 40
+        && item.imageUrl is string && item.imageUrl.size() <= 1000;
+    }
+
+    function isValidProductOverrides(po) {
+      return po is map
+        && po.keys().hasAll(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && po.keys().hasOnly(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && isValidProductOverrideItem(po.chicken_jerky)
+        && isValidProductOverrideItem(po.chicken_sweetpotato)
+        && isValidProductOverrideItem(po.dried_anchovies)
+        && isValidProductOverrideItem(po.chicken_pumpkin);
+    }
+
+    function isValidStoreConfig(data) {
+      return data is map
+        && data.keys().hasAll([
+          'isAcceptingOrders',
+          'batchMaxGrams',
+          'batchUsedGrams',
+          'currentBatchId',
+          'rawUsage',
+          'shippingFee711',
+          'bankInfo',
+          'jkopayInfo',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'isAcceptingOrders',
+          'batchMaxGrams',
+          'batchUsedGrams',
+          'currentBatchId',
+          'lastOrderId',
+          'rawUsage',
+          'stockCounts',
+          'siteCopy',
+          'productOverrides',
+          'shippingFee711',
+          'bankInfo',
+          'jkopayInfo',
+          'updatedAt'
+        ])
+        && data.isAcceptingOrders is bool
+        && data.batchMaxGrams is int && data.batchMaxGrams >= 100 && data.batchMaxGrams <= 50000
+        && data.batchUsedGrams is int && data.batchUsedGrams >= 0 && data.batchUsedGrams <= 100000
+        && data.currentBatchId is string && data.currentBatchId.size() >= 1 && data.currentBatchId.size() <= 64 && data.currentBatchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('lastOrderId' in data) || isValidId(data.lastOrderId))
+        && isValidRawUsage(data.rawUsage)
+        && (!('stockCounts' in data) || isValidStockCounts(data.stockCounts))
+        && (!('siteCopy' in data) || isValidSiteCopy(data.siteCopy))
+        && (!('productOverrides' in data) || isValidProductOverrides(data.productOverrides))
+        && data.shippingFee711 is int && data.shippingFee711 >= 0 && data.shippingFee711 <= 500
+        && data.bankInfo is string && data.bankInfo.size() <= 500
+        && data.jkopayInfo is string && data.jkopayInfo.size() <= 500
+        && data.updatedAt == request.time;
+    }
+
+    function isExactDefaultConfig(data) {
+      return data.isAcceptingOrders == true
+        && data.batchMaxGrams == 2000
+        && data.batchUsedGrams == 0
+        && data.currentBatchId == 'BATCH-2026-01'
+        && !('lastOrderId' in data)
+        && data.rawUsage.chicken_jerky == 190
+        && data.rawUsage.chicken_sweetpotato == 120
+        && data.rawUsage.dried_anchovies == 100
+        && data.rawUsage.chicken_pumpkin == 120
+        && (!('stockCounts' in data) || (
+          data.stockCounts.chicken_jerky == 0
+          && data.stockCounts.chicken_sweetpotato == 0
+          && data.stockCounts.dried_anchovies == 0
+          && data.stockCounts.chicken_pumpkin == 0
+        ))
+        && !('siteCopy' in data)
+        && !('productOverrides' in data)
+        && data.shippingFee711 == 38
+        && data.bankInfo == '玉山銀行 (808) 帳號：0123-456-789012（戶名：OUI 呷 寵物零食）'
+        && data.jkopayInfo == '街口帳號：901234567（顯示名稱：OUI 呷 寵物零食）';
+    }
+
+    function isValidOrderItems(items) {
+      return items is map
+        && items.keys().hasAll(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && items.keys().hasOnly(['chicken_jerky', 'chicken_sweetpotato', 'dried_anchovies', 'chicken_pumpkin'])
+        && items.chicken_jerky is int && items.chicken_jerky >= 0 && items.chicken_jerky <= 50
+        && items.chicken_sweetpotato is int && items.chicken_sweetpotato >= 0 && items.chicken_sweetpotato <= 50
+        && items.dried_anchovies is int && items.dried_anchovies >= 0 && items.dried_anchovies <= 50
+        && items.chicken_pumpkin is int && items.chicken_pumpkin >= 0 && items.chicken_pumpkin <= 50;
+    }
+
+    function isValidStockDeducted(sd, items) {
+      return isValidOrderItems(sd)
+        && sd.chicken_jerky <= items.chicken_jerky
+        && sd.chicken_sweetpotato <= items.chicken_sweetpotato
+        && sd.dried_anchovies <= items.dried_anchovies
+        && sd.chicken_pumpkin <= items.chicken_pumpkin;
+    }
+
+    function isValidOrder(data) {
+      return data is map
+        && data.keys().hasAll([
+          'orderNumber',
+          'batchId',
+          'customerName',
+          'phone',
+          'lineName',
+          'pickupMethod',
+          'store711Info',
+          'paymentMethod',
+          'desiredDate',
+          'notes',
+          'items',
+          'totalPacks',
+          'subtotal',
+          'comboDiscount',
+          'shippingFee',
+          'totalAmount',
+          'totalRawGrams',
+          'status',
+          'manufactureDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderNumber',
+          'batchId',
+          'customerName',
+          'phone',
+          'lineName',
+          'pickupMethod',
+          'store711Info',
+          'paymentMethod',
+          'desiredDate',
+          'notes',
+          'items',
+          'stockDeductedItems',
+          'totalPacks',
+          'subtotal',
+          'comboDiscount',
+          'shippingFee',
+          'totalAmount',
+          'totalRawGrams',
+          'status',
+          'manufactureDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.orderNumber is string && data.orderNumber.size() >= 12 && data.orderNumber.size() <= 32 && data.orderNumber.matches('^PET-[0-9]{8}-[0-9A-Z]{3,6}$')
+        && data.batchId is string && data.batchId.size() >= 1 && data.batchId.size() <= 64 && data.batchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20
+        && data.lineName is string && data.lineName.size() >= 1 && data.lineName.size() <= 60
+        && data.pickupMethod in ['makung_pickup', '711_myship']
+        && data.store711Info is string && data.store711Info.size() <= 120
+        && (data.pickupMethod == 'makung_pickup' || data.store711Info.size() >= 2)
+        && data.paymentMethod in ['bank_transfer', 'jkopay', 'cash_on_pickup']
+        && (data.paymentMethod != 'cash_on_pickup' || data.pickupMethod == 'makung_pickup')
+        && data.desiredDate is string && data.desiredDate.size() == 10 && data.desiredDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.notes is string && data.notes.size() <= 400
+        && isValidOrderItems(data.items)
+        && (!('stockDeductedItems' in data) || isValidStockDeducted(data.stockDeductedItems, data.items))
+        && data.totalPacks is int
+        && data.totalPacks == (data.items.chicken_jerky + data.items.chicken_sweetpotato + data.items.dried_anchovies + data.items.chicken_pumpkin)
+        && data.totalPacks >= 1 && data.totalPacks <= 100
+        && data.subtotal is int && data.subtotal == data.totalPacks * 80
+        && data.comboDiscount is int && data.comboDiscount == ((data.totalPacks - (data.totalPacks % 2)) / 2) * 10
+        && data.shippingFee is int && data.shippingFee >= 0 && data.shippingFee <= 500
+        && data.totalAmount is int && data.totalAmount == (data.subtotal - data.comboDiscount + data.shippingFee)
+        && data.totalRawGrams is int && data.totalRawGrams >= 0 && data.totalRawGrams <= 50000
+        && data.status in ['pending_payment', 'baking', 'ready_to_ship', 'completed', 'cancelled']
+        && data.manufactureDate is string && data.manufactureDate.size() <= 20
+        && (data.manufactureDate == '' || data.manufactureDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function getOrderStockDeducted(orderData) {
+      return 'stockDeductedItems' in orderData
+        ? orderData.stockDeductedItems
+        : {'chicken_jerky': 0, 'chicken_sweetpotato': 0, 'dried_anchovies': 0, 'chicken_pumpkin': 0};
+    }
+
+    function getConfigStockCounts(cfg) {
+      return 'stockCounts' in cfg
+        ? cfg.stockCounts
+        : {'chicken_jerky': 0, 'chicken_sweetpotato': 0, 'dried_anchovies': 0, 'chicken_pumpkin': 0};
+    }
+
+    function orderMathMatchesConfig(orderData, cfg) {
+      let sd = getOrderStockDeducted(orderData);
+      let stock = getConfigStockCounts(cfg);
+      let toBakeJerky = orderData.items.chicken_jerky - sd.chicken_jerky;
+      let toBakeSweet = orderData.items.chicken_sweetpotato - sd.chicken_sweetpotato;
+      let toBakeFish = orderData.items.dried_anchovies - sd.dried_anchovies;
+      let toBakePumpkin = orderData.items.chicken_pumpkin - sd.chicken_pumpkin;
+      let expectedRaw = toBakeJerky * cfg.rawUsage.chicken_jerky
+        + toBakeSweet * cfg.rawUsage.chicken_sweetpotato
+        + toBakeFish * cfg.rawUsage.dried_anchovies
+        + toBakePumpkin * cfg.rawUsage.chicken_pumpkin;
+      let expectedShip = orderData.pickupMethod == 'makung_pickup' ? 0 : cfg.shippingFee711;
+      return orderData.batchId == cfg.currentBatchId
+        && sd.chicken_jerky <= stock.chicken_jerky
+        && sd.chicken_sweetpotato <= stock.chicken_sweetpotato
+        && sd.dried_anchovies <= stock.dried_anchovies
+        && sd.chicken_pumpkin <= stock.chicken_pumpkin
+        && orderData.totalRawGrams == expectedRaw
+        && orderData.shippingFee == expectedShip;
+    }
+
+    function stockDeltaMatchesOrder(inc, ex, orderData) {
+      let exStock = getConfigStockCounts(ex);
+      let incStock = getConfigStockCounts(inc);
+      let sd = getOrderStockDeducted(orderData);
+      return incStock.chicken_jerky == exStock.chicken_jerky - sd.chicken_jerky
+        && incStock.chicken_sweetpotato == exStock.chicken_sweetpotato - sd.chicken_sweetpotato
+        && incStock.dried_anchovies == exStock.dried_anchovies - sd.dried_anchovies
+        && incStock.chicken_pumpkin == exStock.chicken_pumpkin - sd.chicken_pumpkin
+        && incStock.chicken_jerky >= 0
+        && incStock.chicken_sweetpotato >= 0
+        && incStock.dried_anchovies >= 0
+        && incStock.chicken_pumpkin >= 0;
+    }
+
+    function isValidStoreMedia(data) {
+      return data is map
+        && data.keys().hasAll(['dataUrl', 'updatedAt'])
+        && data.keys().hasOnly(['dataUrl', 'updatedAt'])
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 10
+        && data.dataUrl.size() <= 350000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.updatedAt == request.time;
+    }
+
+    // --- Admin allowlist (read own doc only) ---
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isSignedIn() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- Store Media (public get; admin write) ---
+    match /storeMedia/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if false;
+      allow create, update: if isValidId(mediaId) && isAdmin() && isValidStoreMedia(incoming());
+      allow delete: if isValidId(mediaId) && isAdmin();
+    }
+
+    // --- Store Config (public read; admin write; guest atomic batch/stock update with new order) ---
+    match /storeConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+
+      allow create: if isValidId(configId)
+        && configId == 'main'
+        && isValidStoreConfig(incoming())
+        && (isAdmin() || isExactDefaultConfig(incoming()));
+
+      allow update: if isValidId(configId)
+        && configId == 'main'
+        && isValidStoreConfig(incoming())
+        && (
+          isAdmin()
+          || (
+            existing().isAcceptingOrders == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['batchUsedGrams', 'stockCounts', 'lastOrderId', 'updatedAt'])
+            && 'lastOrderId' in incoming()
+            && isValidId(incoming().lastOrderId)
+            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.batchId == existing().currentBatchId
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.totalRawGrams == (incoming().batchUsedGrams - existing().batchUsedGrams)
+            && stockDeltaMatchesOrder(incoming(), existing(), getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data)
+            && incoming().batchUsedGrams >= existing().batchUsedGrams
+            && incoming().batchUsedGrams <= existing().batchMaxGrams
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- Customer Orders (guest create with atomic storeConfig update; admin full access) ---
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && ('stockDeductedItems' in incoming())
+        && incoming().status == 'pending_payment'
+        && incoming().manufactureDate == ''
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/storeConfig/main)
+        && get(/databases/$(database)/documents/storeConfig/main).data.isAcceptingOrders == true
+        && orderMathMatchesConfig(incoming(), get(/databases/$(database)/documents/storeConfig/main).data)
+        && getAfter(/databases/$(database)/documents/storeConfig/main).data.lastOrderId == orderId
+        && getAfter(/databases/$(database)/documents/storeConfig/main).data.batchUsedGrams == get(/databases/$(database)/documents/storeConfig/main).data.batchUsedGrams + incoming().totalRawGrams
+        && getAfter(/databases/$(database)/documents/storeConfig/main).data.batchUsedGrams <= get(/databases/$(database)/documents/storeConfig/main).data.batchMaxGrams
+        && stockDeltaMatchesOrder(getAfter(/databases/$(database)/documents/storeConfig/main).data, get(/databases/$(database)/documents/storeConfig/main).data, incoming());
+
+      allow update: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().batchId == existing().batchId
+        && (!('stockDeductedItems' in existing()) ? !('stockDeductedItems' in incoming()) : incoming().stockDeductedItems == existing().stockDeductedItems)
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'manufactureDate', 'notes', 'updatedAt']);
+
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+  }
+}

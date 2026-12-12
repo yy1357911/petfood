@@ -1,0 +1,267 @@
+{
+  "entities": {
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Publicly readable bakery batch capacity, in-stock quantities, raw material usage, CMS copy/photos, shipping fee, and payment account settings.",
+      "type": "object",
+      "properties": {
+        "isAcceptingOrders": {
+          "type": "boolean",
+          "description": "Whether the bakery is currently open for pre-orders."
+        },
+        "batchMaxGrams": {
+          "type": "number",
+          "description": "Maximum raw ingredient capacity in grams for the current batch (default 2000)."
+        },
+        "batchUsedGrams": {
+          "type": "number",
+          "description": "Accumulated raw ingredient grams already queued in the current batch."
+        },
+        "currentBatchId": {
+          "type": "string",
+          "description": "Identifier of the active baking batch.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastOrderId": {
+          "type": "string",
+          "description": "Most recent order ID that updated capacity or stock.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rawUsage": {
+          "type": "object",
+          "description": "Raw ingredient grams consumed per pack for each of the four fixed products."
+        },
+        "stockCounts": {
+          "type": "object",
+          "description": "Ready-to-ship in-stock pack counts for each of the four products."
+        },
+        "siteCopy": {
+          "type": "object",
+          "description": "Customizable storefront text copy and hero image URL."
+        },
+        "productOverrides": {
+          "type": "object",
+          "description": "Customizable product titles, subtitles, ingredients, suitability labels, and images."
+        },
+        "shippingFee711": {
+          "type": "number",
+          "description": "Shipping fee in TWD for 7-11 MyShip delivery (default 38)."
+        },
+        "bankInfo": {
+          "type": "string",
+          "description": "Bank transfer account details shown on the order confirmation card.",
+          "maxLength": 500
+        },
+        "jkopayInfo": {
+          "type": "string",
+          "description": "JKOPay account details shown on the order confirmation card.",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "isAcceptingOrders",
+        "batchMaxGrams",
+        "batchUsedGrams",
+        "currentBatchId",
+        "rawUsage",
+        "shippingFee711",
+        "bankInfo",
+        "jkopayInfo",
+        "updatedAt"
+      ]
+    },
+    "StoreMedia": {
+      "title": "StoreMedia",
+      "description": "Admin-uploaded compressed JPEG/WebP images referenced by storefront and products.",
+      "type": "object",
+      "properties": {
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Compressed image data URL."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of upload."
+        }
+      },
+      "required": ["dataUrl", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer pre-order record containing contact info, pickup/payment selection, itemized quantities, stock deductions, and production tracking.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "description": "Unique human-readable order number (e.g. PET-20261211-001).",
+          "maxLength": 32,
+          "pattern": "^PET-[0-9]{8}-[0-9A-Z]{3,6}$"
+        },
+        "batchId": {
+          "type": "string",
+          "description": "Batch identifier active when the order was created.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer full name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "phone": {
+          "type": "string",
+          "description": "Customer contact phone number.",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "lineName": {
+          "type": "string",
+          "description": "Customer LINE display name for payment verification.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "pickupMethod": {
+          "type": "string",
+          "enum": ["makung_pickup", "711_myship"],
+          "description": "Selected pickup or shipping method."
+        },
+        "store711Info": {
+          "type": "string",
+          "description": "7-11 store name and code when 711_myship is chosen.",
+          "maxLength": 120
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["bank_transfer", "jkopay", "cash_on_pickup"],
+          "description": "Selected payment method."
+        },
+        "desiredDate": {
+          "type": "string",
+          "description": "Preferred ship or pickup date (YYYY-MM-DD).",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional pet allergy or special request notes.",
+          "maxLength": 400
+        },
+        "items": {
+          "type": "object",
+          "description": "Fixed-key map of pack counts for each of the four treats."
+        },
+        "stockDeductedItems": {
+          "type": "object",
+          "description": "Packs fulfilled directly from ready-to-ship stock."
+        },
+        "totalPacks": {
+          "type": "number",
+          "description": "Total number of 50g packs ordered."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Original item total before combo discount (totalPacks * 80)."
+        },
+        "comboDiscount": {
+          "type": "number",
+          "description": "Discount of NT$10 per 2 packs."
+        },
+        "shippingFee": {
+          "type": "number",
+          "description": "Shipping fee applied at checkout."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Final payable amount in TWD."
+        },
+        "totalRawGrams": {
+          "type": "number",
+          "description": "Total raw meat / oven capacity grams consumed by the pre-order portion."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_payment", "baking", "ready_to_ship", "completed", "cancelled"],
+          "description": "Current production and fulfillment status."
+        },
+        "manufactureDate": {
+          "type": "string",
+          "description": "Production date assigned by admin (YYYY-MM-DD or empty).",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "orderNumber",
+        "batchId",
+        "customerName",
+        "phone",
+        "lineName",
+        "pickupMethod",
+        "store711Info",
+        "paymentMethod",
+        "desiredDate",
+        "notes",
+        "items",
+        "totalPacks",
+        "subtotal",
+        "comboDiscount",
+        "shippingFee",
+        "totalAmount",
+        "totalRawGrams",
+        "status",
+        "manufactureDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Optional explicit admin UID record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": ["email"]
+    }
+  },
+  "firestore": {
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Stores public bakery configuration, in-stock quantities, CMS copy/images, and active batch capacity."
+    },
+    "/storeMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/StoreMedia" },
+      "description": "Stores admin-uploaded compressed images referenced by storefront and products."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Stores customer pre-orders (guest create only; admin read/list/update/delete)."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Optional additional admin UIDs."
+    }
+  }
+}

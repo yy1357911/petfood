@@ -1,0 +1,6 @@
+{
+  "name": "毛孩手作烘焙坊｜手工寵物零食預購與排單系統",
+  "description": "純手工低溫烘焙寵物零食預購下單、即時烘焙產能計算與老闆備料排單管理系統。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
