@@ -384,15 +384,30 @@ export function StorefrontView({
 
         transaction.set(orderRef, orderPayload);
 
-        const configUpdate: Record<string, unknown> = {
+        const nextConfigDoc: Record<string, unknown> = {
+          isAcceptingOrders: rawLive.isAcceptingOrders ?? liveCfg.isAcceptingOrders,
+          batchMaxGrams: liveCfg.batchMaxGrams,
           batchUsedGrams: nextUsedGrams,
+          currentBatchId: liveCfg.currentBatchId,
           lastOrderId: orderId,
+          rawUsage: liveCfg.rawUsage,
+          shippingFee711: liveCfg.shippingFee711,
+          bankInfo: liveCfg.bankInfo,
+          jkopayInfo: liveCfg.jkopayInfo,
           updatedAt: serverTimestamp(),
         };
         if (liveTotals.fromStockPacks > 0) {
-          configUpdate.stockCounts = nextStockCounts;
+          nextConfigDoc.stockCounts = nextStockCounts;
+        } else if (rawLive.stockCounts) {
+          nextConfigDoc.stockCounts = liveCfg.stockCounts;
         }
-        transaction.update(configRef, configUpdate);
+        if (rawLive.siteCopy) {
+          nextConfigDoc.siteCopy = rawLive.siteCopy;
+        }
+        if (rawLive.productOverrides) {
+          nextConfigDoc.productOverrides = rawLive.productOverrides;
+        }
+        transaction.set(configRef, nextConfigDoc);
 
         createdOrderRecord = {
           id: orderId,

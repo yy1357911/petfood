@@ -323,15 +323,30 @@ service cloud.firestore {
         && incStock.chicken_pumpkin >= 0;
     }
 
+    function guestStockUpdateValid(inc, ex) {
+      let exStock = getConfigStockCounts(ex);
+      let incStock = getConfigStockCounts(inc);
+      return (!('stockCounts' in inc) ? !('stockCounts' in ex) : true)
+        && incStock.chicken_jerky <= exStock.chicken_jerky
+        && incStock.chicken_sweetpotato <= exStock.chicken_sweetpotato
+        && incStock.dried_anchovies <= exStock.dried_anchovies
+        && incStock.chicken_pumpkin <= exStock.chicken_pumpkin
+        && incStock.chicken_jerky >= 0
+        && incStock.chicken_sweetpotato >= 0
+        && incStock.dried_anchovies >= 0
+        && incStock.chicken_pumpkin >= 0;
+    }
+
     function guestAtomicConfigUpdate(inc, ex) {
       return ex.isAcceptingOrders == true
         && inc.diff(ex).affectedKeys().hasOnly(['batchUsedGrams', 'stockCounts', 'lastOrderId', 'updatedAt'])
         && 'lastOrderId' in inc
         && isValidId(inc.lastOrderId)
+        && (!('lastOrderId' in ex) || inc.lastOrderId != ex.lastOrderId)
         && inc.batchUsedGrams >= ex.batchUsedGrams
         && inc.batchUsedGrams <= ex.batchMaxGrams
-        && !exists(/databases/$(database)/documents/orders/$(inc.lastOrderId))
-        && existsAfter(/databases/$(database)/documents/orders/$(inc.lastOrderId));
+        && guestStockUpdateValid(inc, ex)
+        && !exists(/databases/$(database)/documents/orders/$(inc.lastOrderId));
     }
 
     function orderMatchesConfigDocs(orderId, orderData, cfg, afterCfg) {
