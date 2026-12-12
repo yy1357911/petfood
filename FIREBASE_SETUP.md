@@ -37,7 +37,7 @@
 - **預設全面拒絕**：最頂層 `match /{document=**} { allow read, write: if false; }`。
 - **管理員雙重驗證**：`request.auth != null && request.auth.token.email_verified == true` 且符合指定管理員 Email 或 `/admins/{uid}`。
 - **價格與折扣防竄改**：於規則層直接驗證 `totalPacks`、`subtotal == totalPacks * 80`、`comboDiscount == ((totalPacks - (totalPacks % 2)) / 2) * 10`、`shippingFee` 與 `totalAmount`，即使繞過前端直接呼叫 API 也無法竄改金額。
-- **產能防超賣原子鎖**：建立訂單時透過 `existsAfter()` 與 `getAfter()` 驗證 `/storeConfig/main` 同步更新 `batchUsedGrams`、`stockCounts` 與 `lastOrderId`，並搭配 `guestAtomicConfigUpdate` 限制訪客僅能依合法訂單遞增產能與扣減庫存，不可超過 `batchMaxGrams` 上限。
+- **產能與庫存防超賣鎖**：建立訂單時驗證 `/storeConfig/main` 的 `isAcceptingOrders`、`rawUsage`、`stockCounts`、`shippingFee711` 與 `batchUsedGrams + totalRawGrams <= batchMaxGrams`；搭配 `guestAtomicConfigUpdate` 限制訪客僅能在寫入新訂單 ID 時單調遞增 `batchUsedGrams` 與扣減 `stockCounts`，不可超過 `batchMaxGrams` 上限。
 - **7-11 與面交邏輯檢查**：規則驗證 `cash_on_pickup`（面交現場付現）僅能搭配 `makung_pickup`，而 `711_myship` 必須填寫 `store711Info`。
 
 ---

@@ -11,7 +11,7 @@
 3. **Atomic Batch Capacity Enforcement**:
    - Guests cannot create an order when `storeConfig/main.isAcceptingOrders == false`.
    - Guests cannot create an order whose `totalRawGrams` pushes `batchUsedGrams` past `batchMaxGrams`.
-   - Every guest order creation MUST atomically update `storeConfig/main` (`batchUsedGrams`, `stockCounts`, `lastOrderId`, `updatedAt`), verified via `existsAfter` / `getAfter` on order creation and `guestAtomicConfigUpdate` on `storeConfig/main` so neither write can bypass capacity or stock limits.
+   - Every guest order creation checks live `storeConfig/main` (`isAcceptingOrders`, `rawUsage`, `stockCounts`, `shippingFee711`, and `batchUsedGrams + totalRawGrams <= batchMaxGrams`), while guest updates to `storeConfig/main` are strictly constrained by `guestAtomicConfigUpdate` to monotonic capacity increments and stock deductions tied to a fresh order ID.
 4. **Initial Status & Timestamp Integrity**:
    - Newly created orders MUST have `status == 'pending_payment'`, `manufactureDate == ''`, `createdAt == request.time`, and `updatedAt == request.time`.
 5. **Payment/Pickup Coupling**:

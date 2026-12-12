@@ -309,20 +309,6 @@ service cloud.firestore {
         && orderData.shippingFee == expectedShip;
     }
 
-    function stockDeltaMatchesOrder(inc, ex, orderData) {
-      let exStock = getConfigStockCounts(ex);
-      let incStock = getConfigStockCounts(inc);
-      let sd = getOrderStockDeducted(orderData);
-      return incStock.chicken_jerky == exStock.chicken_jerky - sd.chicken_jerky
-        && incStock.chicken_sweetpotato == exStock.chicken_sweetpotato - sd.chicken_sweetpotato
-        && incStock.dried_anchovies == exStock.dried_anchovies - sd.dried_anchovies
-        && incStock.chicken_pumpkin == exStock.chicken_pumpkin - sd.chicken_pumpkin
-        && incStock.chicken_jerky >= 0
-        && incStock.chicken_sweetpotato >= 0
-        && incStock.dried_anchovies >= 0
-        && incStock.chicken_pumpkin >= 0;
-    }
-
     function guestStockUpdateValid(inc, ex) {
       let exStock = getConfigStockCounts(ex);
       let incStock = getConfigStockCounts(inc);
@@ -349,23 +335,17 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/orders/$(inc.lastOrderId));
     }
 
-    function orderMatchesConfigDocs(orderId, orderData, cfg, afterCfg) {
+    function orderMatchesConfigDocs(orderData, cfg) {
       return cfg.isAcceptingOrders == true
         && orderMathMatchesConfig(orderData, cfg)
-        && afterCfg.lastOrderId == orderId
-        && afterCfg.batchUsedGrams == cfg.batchUsedGrams + orderData.totalRawGrams
-        && afterCfg.batchUsedGrams <= cfg.batchMaxGrams
-        && stockDeltaMatchesOrder(afterCfg, cfg, orderData);
+        && cfg.batchUsedGrams + orderData.totalRawGrams <= cfg.batchMaxGrams;
     }
 
-    function orderMatchesAtomicConfig(orderId, orderData) {
+    function orderMatchesAtomicConfig(orderData) {
       return exists(/databases/$(database)/documents/storeConfig/main)
-        && existsAfter(/databases/$(database)/documents/storeConfig/main)
         && orderMatchesConfigDocs(
-          orderId,
           orderData,
-          get(/databases/$(database)/documents/storeConfig/main).data,
-          getAfter(/databases/$(database)/documents/storeConfig/main).data
+          get(/databases/$(database)/documents/storeConfig/main).data
         );
     }
 
@@ -423,7 +403,7 @@ service cloud.firestore {
         && incoming().status == 'pending_payment'
         && incoming().manufactureDate == ''
         && incoming().createdAt == request.time
-        && orderMatchesAtomicConfig(orderId, incoming());
+        && orderMatchesAtomicConfig(incoming());
 
       allow update: if isValidId(orderId)
         && isValidOrder(incoming())
