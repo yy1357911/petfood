@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   doc,
   getDoc,
@@ -15,7 +15,7 @@ import {
   Sparkles,
   Store,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { buildFirestoreErrorInfo, db, OperationType } from '../firebase';
 import {
   calculateOrderTotals,
   createEmptyItems,
@@ -70,6 +70,7 @@ export function StorefrontView({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const formErrorRef = useRef<HTMLDivElement | null>(null);
 
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
   const [savedOrder, setSavedOrder] = useState<OrderRecord | null>(() => {
@@ -118,6 +119,16 @@ export function StorefrontView({
     isStorePaused || (remainingGrams <= 0 && totalStockPacks <= 0);
   const isOverCapacity = totals.totalRawGrams > remainingGrams;
 
+  const showFormError = (message: string) => {
+    setFormError(message);
+    requestAnimationFrame(() => {
+      formErrorRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+  };
+
   const handleQuantityChange = (productId: ProductId, delta: number) => {
     setFormError(null);
     setItems((prev) => {
@@ -135,19 +146,24 @@ export function StorefrontView({
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setFormError(null);
 
     if (isStorePaused || isBatchAndStockFull) {
-      setFormError('本批預購已額滿或暫停接單，歡迎加入 LINE 預約下一批。');
+      showFormError('本批預購已額滿或暫停接單，歡迎加入 LINE 預約下一批。');
       return;
     }
     if (totals.totalPacks <= 0) {
-      setFormError('請先選擇至少 1 包手作寵物零食。');
+      showFormError('請先在上方「精選低溫烘焙品項」選擇至少 1 包手作寵物零食。');
+      return;
+    }
+    if (totals.totalPacks > 100) {
+      showFormError('單筆訂單總包數上限為 100 包，如需大量團購請聯繫官方 LINE。');
       return;
     }
     if (isOverCapacity) {
-      setFormError(
-        '超過本批剩餘產能，請減少包數或聯繫 LINE 預約下一批。'
+      showFormError(
+        '超過本批剩餘烘焙產能，請減少預購包數或聯繫官方 LINE 預約下一批。'
       );
       return;
     }
@@ -160,27 +176,27 @@ export function StorefrontView({
     const trimmedNotes = notes.trim();
 
     if (!trimmedName || trimmedName.length > 60) {
-      setFormError('請填寫訂購人姓名（1～60 字）。');
+      showFormError('請填寫訂購人姓名（1～60 字）。');
       return;
     }
     if (trimmedPhone.length < 8 || trimmedPhone.length > 20) {
-      setFormError('請填寫正確的聯絡手機號碼（8～20 字元）。');
+      showFormError('請填寫正確的聯絡手機號碼（8～20 字元）。');
       return;
     }
     if (!trimmedLine || trimmedLine.length > 60) {
-      setFormError('請填寫 LINE 顯示名稱，方便我們核對款項與通知取貨。');
+      showFormError('請填寫 LINE 顯示名稱，方便我們核對款項與通知取貨。');
       return;
     }
     if (pickupMethod === '711_myship' && trimmed711.length < 2) {
-      setFormError('選擇 7-11 賣貨便時，請務必填寫「7-11 門市名稱 / 店號」。');
+      showFormError('選擇 7-11 賣貨便時，請務必填寫「7-11 門市名稱 / 店號」。');
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(desiredDate)) {
-      setFormError('請選擇有效的希望出貨 / 取貨日期。');
+      showFormError('請選擇有效的希望出貨 / 取貨日期。');
       return;
     }
     if (trimmedNotes.length > 400) {
-      setFormError('備註內容請勿超過 400 字。');
+      showFormError('備註內容請勿超過 400 字。');
       return;
     }
 
@@ -203,17 +219,32 @@ export function StorefrontView({
               updatedAt: serverTimestamp(),
             });
           } catch (seedErr) {
-            handleFirestoreError(
-              seedErr,
-              OperationType.CREATE,
-              'storeConfig/main'
-            );
+            const retrySnap = await getDoc(configRef).catch(() => null);
+            if (!retrySnap?.exists()) {
+              console.error(
+                'Firestore Error: ',
+                JSON.stringify(
+                  buildFirestoreErrorInfo(
+                    seedErr,
+                    OperationType.CREATE,
+                    'storeConfig/main'
+                  )
+                )
+              );
+              throw seedErr;
+            }
           }
         }
       }
 
       const orderNumber = generateOrderNumber();
-      const orderId = `${orderNumber}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const suffix = Math.random()
+        .toString(36)
+        .replace(/[^a-z0-9]/gi, '')
+        .padEnd(4, '0')
+        .slice(0, 4)
+        .toUpperCase();
+      const orderId = `${orderNumber}-${suffix}`;
       const orderRef = doc(db, 'orders', orderId);
 
       let createdOrderRecord: OrderRecord | null = null;
@@ -227,13 +258,50 @@ export function StorefrontView({
         const liveCfg: StoreConfig = {
           ...DEFAULT_STORE_CONFIG,
           ...rawLive,
+          batchMaxGrams: Math.round(
+            rawLive.batchMaxGrams ?? DEFAULT_STORE_CONFIG.batchMaxGrams
+          ),
+          batchUsedGrams: Math.round(
+            rawLive.batchUsedGrams ?? DEFAULT_STORE_CONFIG.batchUsedGrams
+          ),
+          shippingFee711: Math.round(
+            rawLive.shippingFee711 ?? DEFAULT_STORE_CONFIG.shippingFee711
+          ),
           rawUsage: {
-            ...DEFAULT_STORE_CONFIG.rawUsage,
-            ...(rawLive.rawUsage || {}),
+            chicken_jerky: Math.round(
+              rawLive.rawUsage?.chicken_jerky ??
+                DEFAULT_STORE_CONFIG.rawUsage.chicken_jerky
+            ),
+            chicken_sweetpotato: Math.round(
+              rawLive.rawUsage?.chicken_sweetpotato ??
+                DEFAULT_STORE_CONFIG.rawUsage.chicken_sweetpotato
+            ),
+            dried_anchovies: Math.round(
+              rawLive.rawUsage?.dried_anchovies ??
+                DEFAULT_STORE_CONFIG.rawUsage.dried_anchovies
+            ),
+            chicken_pumpkin: Math.round(
+              rawLive.rawUsage?.chicken_pumpkin ??
+                DEFAULT_STORE_CONFIG.rawUsage.chicken_pumpkin
+            ),
           },
           stockCounts: {
-            ...DEFAULT_STOCK_COUNTS,
-            ...(rawLive.stockCounts || {}),
+            chicken_jerky: Math.max(
+              0,
+              Math.round(rawLive.stockCounts?.chicken_jerky ?? 0)
+            ),
+            chicken_sweetpotato: Math.max(
+              0,
+              Math.round(rawLive.stockCounts?.chicken_sweetpotato ?? 0)
+            ),
+            dried_anchovies: Math.max(
+              0,
+              Math.round(rawLive.stockCounts?.dried_anchovies ?? 0)
+            ),
+            chicken_pumpkin: Math.max(
+              0,
+              Math.round(rawLive.stockCounts?.chicken_pumpkin ?? 0)
+            ),
           },
         };
 
@@ -250,22 +318,27 @@ export function StorefrontView({
           throw new Error('BATCH_OVERFLOW');
         }
 
-        const nextUsedGrams =
-          liveCfg.batchUsedGrams + liveTotals.totalRawGrams;
+        const nextUsedGrams = Math.round(
+          liveCfg.batchUsedGrams + liveTotals.totalRawGrams
+        );
 
         const nextStockCounts = {
-          chicken_jerky:
+          chicken_jerky: Math.round(
             liveCfg.stockCounts.chicken_jerky -
-            liveTotals.stockDeductedItems.chicken_jerky,
-          chicken_sweetpotato:
+              liveTotals.stockDeductedItems.chicken_jerky
+          ),
+          chicken_sweetpotato: Math.round(
             liveCfg.stockCounts.chicken_sweetpotato -
-            liveTotals.stockDeductedItems.chicken_sweetpotato,
-          dried_anchovies:
+              liveTotals.stockDeductedItems.chicken_sweetpotato
+          ),
+          dried_anchovies: Math.round(
             liveCfg.stockCounts.dried_anchovies -
-            liveTotals.stockDeductedItems.dried_anchovies,
-          chicken_pumpkin:
+              liveTotals.stockDeductedItems.dried_anchovies
+          ),
+          chicken_pumpkin: Math.round(
             liveCfg.stockCounts.chicken_pumpkin -
-            liveTotals.stockDeductedItems.chicken_pumpkin,
+              liveTotals.stockDeductedItems.chicken_pumpkin
+          ),
         };
 
         const orderPayload = {
@@ -285,13 +358,24 @@ export function StorefrontView({
             dried_anchovies: Math.round(items.dried_anchovies),
             chicken_pumpkin: Math.round(items.chicken_pumpkin),
           },
-          stockDeductedItems: liveTotals.stockDeductedItems,
-          totalPacks: liveTotals.totalPacks,
-          subtotal: liveTotals.subtotal,
-          comboDiscount: liveTotals.comboDiscount,
-          shippingFee: liveTotals.shippingFee,
-          totalAmount: liveTotals.totalAmount,
-          totalRawGrams: liveTotals.totalRawGrams,
+          stockDeductedItems: {
+            chicken_jerky: Math.round(liveTotals.stockDeductedItems.chicken_jerky),
+            chicken_sweetpotato: Math.round(
+              liveTotals.stockDeductedItems.chicken_sweetpotato
+            ),
+            dried_anchovies: Math.round(
+              liveTotals.stockDeductedItems.dried_anchovies
+            ),
+            chicken_pumpkin: Math.round(
+              liveTotals.stockDeductedItems.chicken_pumpkin
+            ),
+          },
+          totalPacks: Math.round(liveTotals.totalPacks),
+          subtotal: Math.round(liveTotals.subtotal),
+          comboDiscount: Math.round(liveTotals.comboDiscount),
+          shippingFee: Math.round(liveTotals.shippingFee),
+          totalAmount: Math.round(liveTotals.totalAmount),
+          totalRawGrams: Math.round(liveTotals.totalRawGrams),
           status: 'pending_payment' as const,
           manufactureDate: '',
           createdAt: serverTimestamp(),
@@ -332,16 +416,31 @@ export function StorefrontView({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      const lower = msg.toLowerCase();
       if (msg === 'STORE_CLOSED') {
-        setFormError('本批預購剛剛已切換為暫停接單，歡迎加入 LINE 預約下一批。');
+        showFormError('本批預購剛剛已切換為暫停接單，歡迎加入 LINE 預約下一批。');
       } else if (msg === 'BATCH_OVERFLOW') {
-        setFormError(
+        showFormError(
           '剛剛有其他毛孩爸媽送出訂單，目前剩餘產能已不足此次包數，請微調數量後再試一次。'
         );
-      } else if (msg.toLowerCase().includes('permission')) {
-        handleFirestoreError(err, OperationType.WRITE, 'orders');
+      } else if (msg === 'STORE_CONFIG_MISSING') {
+        showFormError('系統尚未初始化商店設定，請重新整理頁面後再試一次。');
       } else {
-        setFormError('送出訂單時發生連線問題，請稍後再試一次。');
+        console.error(
+          'Firestore Error: ',
+          JSON.stringify(
+            buildFirestoreErrorInfo(err, OperationType.WRITE, 'orders')
+          )
+        );
+        if (lower.includes('permission')) {
+          showFormError(
+            '送出訂單時權限驗證未通過，請重新整理頁面確認最新庫存與價格後再試一次。'
+          );
+        } else if (lower.includes('offline') || lower.includes('network')) {
+          showFormError('目前網路連線不穩，請確認網路狀態後再試一次。');
+        } else {
+          showFormError('送出訂單時發生異常，請重新整理頁面後再試一次。');
+        }
       }
     } finally {
       setSubmitting(false);
@@ -562,6 +661,7 @@ export function StorefrontView({
             </div>
 
             <form
+              noValidate
               onSubmit={handleSubmitOrder}
               className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
             >
@@ -849,6 +949,7 @@ export function StorefrontView({
 
                 {formError && (
                   <div
+                    ref={formErrorRef}
                     role="alert"
                     className="p-3.5 rounded-xl bg-[#FDF0ED] border border-[#E76F51]/50 text-sm text-[#8B3A2B] flex items-start gap-2"
                   >
@@ -859,13 +960,12 @@ export function StorefrontView({
 
                 <button
                   type="submit"
-                  disabled={
-                    submitting ||
-                    isBatchAndStockFull ||
-                    isOverCapacity ||
-                    totals.totalPacks <= 0
-                  }
-                  className="w-full py-3.5 px-6 rounded-xl bg-[#F4A261] text-[#2D2620] font-bold text-base hover:bg-[#EE9247] disabled:bg-[#E6DFD3] disabled:text-[#7B7065] disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  disabled={submitting || isBatchAndStockFull}
+                  className={`w-full py-3.5 px-6 rounded-xl font-bold text-base transition-colors cursor-pointer disabled:bg-[#E6DFD3] disabled:text-[#7B7065] disabled:cursor-not-allowed ${
+                    !isBatchAndStockFull && (isOverCapacity || totals.totalPacks <= 0)
+                      ? 'bg-[#F4A261]/75 text-[#2D2620] hover:bg-[#F4A261]'
+                      : 'bg-[#F4A261] text-[#2D2620] hover:bg-[#EE9247]'
+                  }`}
                 >
                   {submitting
                     ? '正在送出預購訂單...'

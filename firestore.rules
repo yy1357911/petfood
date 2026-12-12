@@ -170,8 +170,14 @@ service cloud.firestore {
         && !('siteCopy' in data)
         && !('productOverrides' in data)
         && data.shippingFee711 == 38
-        && data.bankInfo == '玉山銀行 (808) 帳號：0123-456-789012（戶名：OUI 呷 寵物零食）'
-        && data.jkopayInfo == '街口帳號：901234567（顯示名稱：OUI 呷 寵物零食）';
+        && data.bankInfo in [
+          '玉山銀行 (808) 帳號：0123-456-789012（戶名：OUI 呷 寵物零食）',
+          '玉山銀行 (808) 帳號：0123-456-789012（戶名：毛孩手作烘焙坊）'
+        ]
+        && data.jkopayInfo in [
+          '街口帳號：901234567（顯示名稱：OUI 呷 寵物零食）',
+          '街口帳號：901234567（顯示名稱：毛孩手作烘焙坊）'
+        ];
     }
 
     function isValidOrderItems(items) {
@@ -317,6 +323,46 @@ service cloud.firestore {
         && incStock.chicken_pumpkin >= 0;
     }
 
+    function guestAtomicOrderLinkMatches(inc, ex, orderPath) {
+      let afterOrder = getAfter(orderPath).data;
+      return !exists(orderPath)
+        && existsAfter(orderPath)
+        && afterOrder.batchId == ex.currentBatchId
+        && afterOrder.totalRawGrams == (inc.batchUsedGrams - ex.batchUsedGrams)
+        && stockDeltaMatchesOrder(inc, ex, afterOrder);
+    }
+
+    function guestAtomicConfigUpdate(inc, ex) {
+      return ex.isAcceptingOrders == true
+        && inc.diff(ex).affectedKeys().hasOnly(['batchUsedGrams', 'stockCounts', 'lastOrderId', 'updatedAt'])
+        && 'lastOrderId' in inc
+        && isValidId(inc.lastOrderId)
+        && inc.batchUsedGrams >= ex.batchUsedGrams
+        && inc.batchUsedGrams <= ex.batchMaxGrams
+        && guestAtomicOrderLinkMatches(
+          inc,
+          ex,
+          /databases/$(database)/documents/orders/$(inc.lastOrderId)
+        );
+    }
+
+    function orderMatchesConfigDocs(orderId, orderData) {
+      let cfg = get(/databases/$(database)/documents/storeConfig/main).data;
+      let afterCfg = getAfter(/databases/$(database)/documents/storeConfig/main).data;
+      return cfg.isAcceptingOrders == true
+        && orderMathMatchesConfig(orderData, cfg)
+        && afterCfg.lastOrderId == orderId
+        && afterCfg.batchUsedGrams == cfg.batchUsedGrams + orderData.totalRawGrams
+        && afterCfg.batchUsedGrams <= cfg.batchMaxGrams
+        && stockDeltaMatchesOrder(afterCfg, cfg, orderData);
+    }
+
+    function orderMatchesAtomicConfig(orderId, orderData) {
+      return exists(/databases/$(database)/documents/storeConfig/main)
+        && existsAfter(/databases/$(database)/documents/storeConfig/main)
+        && orderMatchesConfigDocs(orderId, orderData);
+    }
+
     function isValidStoreMedia(data) {
       return data is map
         && data.keys().hasAll(['dataUrl', 'updatedAt'])
@@ -355,22 +401,7 @@ service cloud.firestore {
       allow update: if isValidId(configId)
         && configId == 'main'
         && isValidStoreConfig(incoming())
-        && (
-          isAdmin()
-          || (
-            existing().isAcceptingOrders == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['batchUsedGrams', 'stockCounts', 'lastOrderId', 'updatedAt'])
-            && 'lastOrderId' in incoming()
-            && isValidId(incoming().lastOrderId)
-            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
-            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
-            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.batchId == existing().currentBatchId
-            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.totalRawGrams == (incoming().batchUsedGrams - existing().batchUsedGrams)
-            && stockDeltaMatchesOrder(incoming(), existing(), getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data)
-            && incoming().batchUsedGrams >= existing().batchUsedGrams
-            && incoming().batchUsedGrams <= existing().batchMaxGrams
-          )
-        );
+        && (isAdmin() || guestAtomicConfigUpdate(incoming(), existing()));
 
       allow delete: if false;
     }
@@ -386,13 +417,7 @@ service cloud.firestore {
         && incoming().status == 'pending_payment'
         && incoming().manufactureDate == ''
         && incoming().createdAt == request.time
-        && exists(/databases/$(database)/documents/storeConfig/main)
-        && get(/databases/$(database)/documents/storeConfig/main).data.isAcceptingOrders == true
-        && orderMathMatchesConfig(incoming(), get(/databases/$(database)/documents/storeConfig/main).data)
-        && getAfter(/databases/$(database)/documents/storeConfig/main).data.lastOrderId == orderId
-        && getAfter(/databases/$(database)/documents/storeConfig/main).data.batchUsedGrams == get(/databases/$(database)/documents/storeConfig/main).data.batchUsedGrams + incoming().totalRawGrams
-        && getAfter(/databases/$(database)/documents/storeConfig/main).data.batchUsedGrams <= get(/databases/$(database)/documents/storeConfig/main).data.batchMaxGrams
-        && stockDeltaMatchesOrder(getAfter(/databases/$(database)/documents/storeConfig/main).data, get(/databases/$(database)/documents/storeConfig/main).data, incoming());
+        && orderMatchesAtomicConfig(orderId, incoming());
 
       allow update: if isValidId(orderId)
         && isValidOrder(incoming())
