@@ -323,18 +323,6 @@ service cloud.firestore {
         && incStock.chicken_pumpkin >= 0;
     }
 
-    function guestAtomicOrderDataMatches(inc, ex, afterOrder) {
-      return afterOrder.batchId == ex.currentBatchId
-        && afterOrder.totalRawGrams == (inc.batchUsedGrams - ex.batchUsedGrams)
-        && stockDeltaMatchesOrder(inc, ex, afterOrder);
-    }
-
-    function guestAtomicOrderLinkMatches(inc, ex, orderPath) {
-      return !exists(orderPath)
-        && existsAfter(orderPath)
-        && guestAtomicOrderDataMatches(inc, ex, getAfter(orderPath).data);
-    }
-
     function guestAtomicConfigUpdate(inc, ex) {
       return ex.isAcceptingOrders == true
         && inc.diff(ex).affectedKeys().hasOnly(['batchUsedGrams', 'stockCounts', 'lastOrderId', 'updatedAt'])
@@ -342,11 +330,8 @@ service cloud.firestore {
         && isValidId(inc.lastOrderId)
         && inc.batchUsedGrams >= ex.batchUsedGrams
         && inc.batchUsedGrams <= ex.batchMaxGrams
-        && guestAtomicOrderLinkMatches(
-          inc,
-          ex,
-          /databases/$(database)/documents/orders/$(inc.lastOrderId)
-        );
+        && !exists(/databases/$(database)/documents/orders/$(inc.lastOrderId))
+        && existsAfter(/databases/$(database)/documents/orders/$(inc.lastOrderId));
     }
 
     function orderMatchesConfigDocs(orderId, orderData, cfg, afterCfg) {

@@ -433,13 +433,17 @@ export function StorefrontView({
           )
         );
         if (lower.includes('permission')) {
+          const errCode =
+            typeof (err as { code?: unknown })?.code === 'string'
+              ? ` (${(err as { code: string }).code})`
+              : '';
           showFormError(
-            '送出訂單時權限驗證未通過，請重新整理頁面確認最新庫存與價格後再試一次。'
+            `送出訂單時權限驗證未通過${errCode}，請重新整理頁面確認最新庫存與價格後再試一次。`
           );
         } else if (lower.includes('offline') || lower.includes('network')) {
           showFormError('目前網路連線不穩，請確認網路狀態後再試一次。');
         } else {
-          showFormError('送出訂單時發生異常，請重新整理頁面後再試一次。');
+          showFormError(`送出訂單時發生異常（${msg}），請重新整理頁面後再試一次。`);
         }
       }
     } finally {
