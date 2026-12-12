@@ -231,7 +231,7 @@ export function StorefrontView({
                   )
                 )
               );
-              throw seedErr;
+              throw new Error('CONFIG_INIT_FAILED');
             }
           }
         }
@@ -423,8 +423,8 @@ export function StorefrontView({
         showFormError(
           '剛剛有其他毛孩爸媽送出訂單，目前剩餘產能已不足此次包數，請微調數量後再試一次。'
         );
-      } else if (msg === 'STORE_CONFIG_MISSING') {
-        showFormError('系統尚未初始化商店設定，請重新整理頁面後再試一次。');
+      } else if (msg === 'STORE_CONFIG_MISSING' || msg === 'CONFIG_INIT_FAILED') {
+        showFormError('系統尚未初始化商店設定，請重新整理頁面後再試一次，或請老闆先登入後台開啟頁面。');
       } else {
         console.error(
           'Firestore Error: ',

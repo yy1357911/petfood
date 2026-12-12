@@ -265,7 +265,7 @@ service cloud.firestore {
         && data.totalPacks == (data.items.chicken_jerky + data.items.chicken_sweetpotato + data.items.dried_anchovies + data.items.chicken_pumpkin)
         && data.totalPacks >= 1 && data.totalPacks <= 100
         && data.subtotal is int && data.subtotal == data.totalPacks * 80
-        && data.comboDiscount is int && data.comboDiscount == ((data.totalPacks - (data.totalPacks % 2)) / 2) * 10
+        && data.comboDiscount is int && data.comboDiscount == 5 * (data.totalPacks - (data.totalPacks % 2))
         && data.shippingFee is int && data.shippingFee >= 0 && data.shippingFee <= 500
         && data.totalAmount is int && data.totalAmount == (data.subtotal - data.comboDiscount + data.shippingFee)
         && data.totalRawGrams is int && data.totalRawGrams >= 0 && data.totalRawGrams <= 50000
@@ -323,13 +323,16 @@ service cloud.firestore {
         && incStock.chicken_pumpkin >= 0;
     }
 
-    function guestAtomicOrderLinkMatches(inc, ex, orderPath) {
-      let afterOrder = getAfter(orderPath).data;
-      return !exists(orderPath)
-        && existsAfter(orderPath)
-        && afterOrder.batchId == ex.currentBatchId
+    function guestAtomicOrderDataMatches(inc, ex, afterOrder) {
+      return afterOrder.batchId == ex.currentBatchId
         && afterOrder.totalRawGrams == (inc.batchUsedGrams - ex.batchUsedGrams)
         && stockDeltaMatchesOrder(inc, ex, afterOrder);
+    }
+
+    function guestAtomicOrderLinkMatches(inc, ex, orderPath) {
+      return !exists(orderPath)
+        && existsAfter(orderPath)
+        && guestAtomicOrderDataMatches(inc, ex, getAfter(orderPath).data);
     }
 
     function guestAtomicConfigUpdate(inc, ex) {
@@ -346,9 +349,7 @@ service cloud.firestore {
         );
     }
 
-    function orderMatchesConfigDocs(orderId, orderData) {
-      let cfg = get(/databases/$(database)/documents/storeConfig/main).data;
-      let afterCfg = getAfter(/databases/$(database)/documents/storeConfig/main).data;
+    function orderMatchesConfigDocs(orderId, orderData, cfg, afterCfg) {
       return cfg.isAcceptingOrders == true
         && orderMathMatchesConfig(orderData, cfg)
         && afterCfg.lastOrderId == orderId
@@ -360,7 +361,12 @@ service cloud.firestore {
     function orderMatchesAtomicConfig(orderId, orderData) {
       return exists(/databases/$(database)/documents/storeConfig/main)
         && existsAfter(/databases/$(database)/documents/storeConfig/main)
-        && orderMatchesConfigDocs(orderId, orderData);
+        && orderMatchesConfigDocs(
+          orderId,
+          orderData,
+          get(/databases/$(database)/documents/storeConfig/main).data,
+          getAfter(/databases/$(database)/documents/storeConfig/main).data
+        );
     }
 
     function isValidStoreMedia(data) {
