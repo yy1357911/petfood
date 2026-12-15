@@ -61,7 +61,11 @@ import {
   StockCountsMap,
   StoreConfig,
 } from '../types/bakery';
-import { compressImageToDataUrl, useResolvedImageUrl } from '../utils/media';
+import {
+  compressImageToDataUrl,
+  primeMediaCache,
+  useResolvedImageUrl,
+} from '../utils/media';
 import { CapacityBanner } from './CapacityBanner';
 import { PetPairEmblem } from './PetIllustrations';
 
@@ -159,6 +163,8 @@ export function AdminDashboard({
   const [savingCms, setSavingCms] = useState(false);
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
   const [cmsSavedMsg, setCmsSavedMsg] = useState<string | null>(null);
+  const [cmsError, setCmsError] = useState<string | null>(null);
+  const [cmsHasUnsavedEdits, setCmsHasUnsavedEdits] = useState(false);
 
   const [mfgDrafts, setMfgDrafts] = useState<Record<string, string>>({});
   const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
@@ -166,16 +172,22 @@ export function AdminDashboard({
   const [adminBannerError, setAdminBannerError] = useState<string | null>(null);
 
   const hasInitializedConfigRef = useRef(false);
+  const configDirtyRef = useRef(false);
+  const cmsDirtyRef = useRef(false);
 
   useEffect(() => {
-    setBatchMaxGrams(config.batchMaxGrams);
-    setRawUsage(config.rawUsage);
-    setStockCounts(config.stockCounts || DEFAULT_STOCK_COUNTS);
-    setShippingFee711(config.shippingFee711);
-    setBankInfo(config.bankInfo);
-    setJkopayInfo(config.jkopayInfo);
-    setSiteCopy(config.siteCopy || DEFAULT_SITE_COPY);
-    setProductOverrides(config.productOverrides || DEFAULT_PRODUCT_OVERRIDES);
+    if (!configDirtyRef.current) {
+      setBatchMaxGrams(config.batchMaxGrams);
+      setRawUsage(config.rawUsage);
+      setStockCounts(config.stockCounts || DEFAULT_STOCK_COUNTS);
+      setShippingFee711(config.shippingFee711);
+      setBankInfo(config.bankInfo);
+      setJkopayInfo(config.jkopayInfo);
+    }
+    if (!cmsDirtyRef.current) {
+      setSiteCopy(config.siteCopy || DEFAULT_SITE_COPY);
+      setProductOverrides(config.productOverrides || DEFAULT_PRODUCT_OVERRIDES);
+    }
   }, [config]);
 
   useEffect(() => {
@@ -393,13 +405,115 @@ export function AdminDashboard({
         },
         { merge: true }
       );
+      configDirtyRef.current = false;
       setConfigSavedMsg('產能、現貨數量與收款設定已儲存');
       setTimeout(() => setConfigSavedMsg(null), 2800);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, 'storeConfig/main');
+      const msg = err instanceof Error ? err.message : String(err);
+      setAdminBannerError(`儲存產能設定失敗：${msg}`);
+      console.error('Failed to save store config:', err);
     } finally {
       setSavingConfig(false);
     }
+  };
+
+  const buildSanitizedCms = (
+    draftSiteCopy: SiteCopy,
+    draftOverrides: ProductOverridesMap
+  ): { cleanSiteCopy: SiteCopy; cleanOverrides: ProductOverridesMap } => {
+    const cleanHeroUrl = draftSiteCopy.heroImageUrl.trim();
+    if (cleanHeroUrl.startsWith('data:image/')) {
+      throw new Error('封面照片請使用右側「上傳照片」按鈕，或貼上一般圖片網址（https://...）');
+    }
+
+    const sanitizeProductItem = (pid: ProductId) => {
+      const item = draftOverrides[pid] || DEFAULT_PRODUCT_OVERRIDES[pid];
+      const base = DEFAULT_PRODUCT_OVERRIDES[pid];
+      const imgUrl = (item.imageUrl || '').trim();
+      if (imgUrl.startsWith('data:image/')) {
+        throw new Error(`「${item.name || base.name}」請使用「換照片」按鈕上傳，或貼上一般圖片網址`);
+      }
+      return {
+        name: item.name.trim().slice(0, 60) || base.name,
+        subtitle: item.subtitle.trim().slice(0, 200),
+        ingredients: item.ingredients.trim().slice(0, 120),
+        petSuitability: item.petSuitability.trim().slice(0, 40),
+        imageUrl: imgUrl.slice(0, 2000) || base.imageUrl,
+      };
+    };
+
+    const cleanSiteCopy: SiteCopy = {
+      announcementText:
+        draftSiteCopy.announcementText.trim().slice(0, 150) ||
+        DEFAULT_SITE_COPY.announcementText,
+      brandName:
+        draftSiteCopy.brandName.trim().slice(0, 60) || DEFAULT_SITE_COPY.brandName,
+      heroKicker: draftSiteCopy.heroKicker.trim().slice(0, 120),
+      heroTitle:
+        draftSiteCopy.heroTitle.trim().slice(0, 120) || DEFAULT_SITE_COPY.heroTitle,
+      heroDescription: draftSiteCopy.heroDescription.trim().slice(0, 400),
+      heroImageUrl: cleanHeroUrl.slice(0, 2000) || HERO_IMAGE_URL,
+      confirmationNotice:
+        draftSiteCopy.confirmationNotice.trim().slice(0, 300) ||
+        DEFAULT_SITE_COPY.confirmationNotice,
+    };
+
+    const cleanOverrides: ProductOverridesMap = {
+      chicken_jerky: sanitizeProductItem('chicken_jerky'),
+      chicken_sweetpotato: sanitizeProductItem('chicken_sweetpotato'),
+      dried_anchovies: sanitizeProductItem('dried_anchovies'),
+      chicken_pumpkin: sanitizeProductItem('chicken_pumpkin'),
+    };
+
+    return { cleanSiteCopy, cleanOverrides };
+  };
+
+  const persistCmsToFirestore = async (
+    draftSiteCopy: SiteCopy,
+    draftOverrides: ProductOverridesMap
+  ) => {
+    const { cleanSiteCopy, cleanOverrides } = buildSanitizedCms(
+      draftSiteCopy,
+      draftOverrides
+    );
+
+    const cleanRaw: RawUsageMap = {
+      chicken_jerky: Math.max(10, Math.min(1000, Math.round(Number(config.rawUsage?.chicken_jerky) || 190))),
+      chicken_sweetpotato: Math.max(10, Math.min(1000, Math.round(Number(config.rawUsage?.chicken_sweetpotato) || 120))),
+      dried_anchovies: Math.max(10, Math.min(1000, Math.round(Number(config.rawUsage?.dried_anchovies) || 100))),
+      chicken_pumpkin: Math.max(10, Math.min(1000, Math.round(Number(config.rawUsage?.chicken_pumpkin) || 120))),
+    };
+    const cleanStock: StockCountsMap = {
+      chicken_jerky: Math.max(0, Math.min(9999, Math.round(Number(config.stockCounts?.chicken_jerky) || 0))),
+      chicken_sweetpotato: Math.max(0, Math.min(9999, Math.round(Number(config.stockCounts?.chicken_sweetpotato) || 0))),
+      dried_anchovies: Math.max(0, Math.min(9999, Math.round(Number(config.stockCounts?.dried_anchovies) || 0))),
+      chicken_pumpkin: Math.max(0, Math.min(9999, Math.round(Number(config.stockCounts?.chicken_pumpkin) || 0))),
+    };
+
+    await setDoc(
+      doc(db, 'storeConfig', 'main'),
+      {
+        isAcceptingOrders: Boolean(config.isAcceptingOrders),
+        batchMaxGrams: Math.max(100, Math.min(50000, Math.round(Number(config.batchMaxGrams) || 2000))),
+        batchUsedGrams: Math.max(0, Math.round(Number(config.batchUsedGrams) || 0)),
+        currentBatchId: config.currentBatchId || DEFAULT_STORE_CONFIG.currentBatchId,
+        ...(config.lastOrderId ? { lastOrderId: config.lastOrderId } : {}),
+        rawUsage: cleanRaw,
+        stockCounts: cleanStock,
+        siteCopy: cleanSiteCopy,
+        productOverrides: cleanOverrides,
+        shippingFee711: Math.max(0, Math.min(500, Math.round(Number(config.shippingFee711) || 0))),
+        bankInfo: (config.bankInfo || '').slice(0, 500),
+        jkopayInfo: (config.jkopayInfo || '').slice(0, 500),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    cmsDirtyRef.current = false;
+    setCmsHasUnsavedEdits(false);
+    setSiteCopy(cleanSiteCopy);
+    setProductOverrides(cleanOverrides);
   };
 
   const handleUploadImage = async (
@@ -408,6 +522,8 @@ export function AdminDashboard({
   ) => {
     if (!file) return;
     setAdminBannerError(null);
+    setCmsError(null);
+    setCmsSavedMsg(null);
     setUploadingSlot(slotKey);
     try {
       const dataUrl = await compressImageToDataUrl(file);
@@ -418,143 +534,119 @@ export function AdminDashboard({
       });
 
       const refUrl = `media://${mediaId}?v=${Date.now()}`;
-      if (slotKey === 'hero') {
-        setSiteCopy((prev) => ({ ...prev, heroImageUrl: refUrl }));
-      } else {
-        setProductOverrides((prev) => ({
-          ...prev,
-          [slotKey]: { ...prev[slotKey], imageUrl: refUrl },
-        }));
-      }
-      setCmsSavedMsg('圖片已壓縮上傳，請點擊「儲存頁面字句與照片」套用至前台');
+      primeMediaCache(refUrl, dataUrl);
+
+      const nextSiteCopy: SiteCopy =
+        slotKey === 'hero' ? { ...siteCopy, heroImageUrl: refUrl } : siteCopy;
+      const nextOverrides: ProductOverridesMap =
+        slotKey === 'hero'
+          ? productOverrides
+          : {
+              ...productOverrides,
+              [slotKey]: {
+                ...(productOverrides[slotKey] || DEFAULT_PRODUCT_OVERRIDES[slotKey]),
+                imageUrl: refUrl,
+              },
+            };
+
+      setSiteCopy(nextSiteCopy);
+      setProductOverrides(nextOverrides);
+      await persistCmsToFirestore(nextSiteCopy, nextOverrides);
+      setCmsSavedMsg('照片已壓縮上傳並即時套用至前台！');
+      setTimeout(() => setCmsSavedMsg(null), 3500);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.toLowerCase().includes('permission')) {
-        handleFirestoreError(err, OperationType.WRITE, `storeMedia/slot_${slotKey}`);
-      } else {
-        setAdminBannerError(`圖片上傳失敗：${msg}`);
-      }
+      setCmsError(`照片上傳或套用失敗：${msg}`);
+      console.error('Failed to upload CMS image:', err);
     } finally {
       setUploadingSlot(null);
     }
   };
 
+  const handleResetSlotImage = async (slotKey: 'hero' | ProductId) => {
+    setAdminBannerError(null);
+    setCmsError(null);
+    setCmsSavedMsg(null);
+    setUploadingSlot(slotKey);
+    try {
+      const nextSiteCopy: SiteCopy =
+        slotKey === 'hero'
+          ? { ...siteCopy, heroImageUrl: HERO_IMAGE_URL }
+          : siteCopy;
+      const nextOverrides: ProductOverridesMap =
+        slotKey === 'hero'
+          ? productOverrides
+          : {
+              ...productOverrides,
+              [slotKey]: {
+                ...(productOverrides[slotKey] ||
+                  DEFAULT_PRODUCT_OVERRIDES[slotKey]),
+                imageUrl: DEFAULT_PRODUCT_OVERRIDES[slotKey].imageUrl,
+              },
+            };
+      setSiteCopy(nextSiteCopy);
+      setProductOverrides(nextOverrides);
+      await persistCmsToFirestore(nextSiteCopy, nextOverrides);
+      setCmsSavedMsg('已恢復預設照片並套用至前台！');
+      setTimeout(() => setCmsSavedMsg(null), 3200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setCmsError(`恢復預設照片失敗：${msg}`);
+      console.error('Failed to reset CMS image:', err);
+    } finally {
+      setUploadingSlot(null);
+    }
+  };
+
+  const markConfigDirty = () => {
+    configDirtyRef.current = true;
+  };
+
+  const updateSiteCopyField = <K extends keyof SiteCopy>(
+    key: K,
+    value: SiteCopy[K]
+  ) => {
+    cmsDirtyRef.current = true;
+    setCmsHasUnsavedEdits(true);
+    setCmsError(null);
+    setSiteCopy((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const updateProductOverrideField = (
+    productId: ProductId,
+    field: 'name' | 'subtitle' | 'ingredients' | 'petSuitability' | 'imageUrl',
+    value: string
+  ) => {
+    cmsDirtyRef.current = true;
+    setCmsHasUnsavedEdits(true);
+    setCmsError(null);
+    setProductOverrides((prev) => {
+      const current = prev[productId] || DEFAULT_PRODUCT_OVERRIDES[productId];
+      return {
+        ...prev,
+        [productId]: {
+          ...current,
+          [field]: value,
+        },
+      };
+    });
+  };
+
   const handleSaveCms = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminBannerError(null);
+    setCmsError(null);
     setCmsSavedMsg(null);
     setSavingCms(true);
 
-    const cleanSiteCopy: SiteCopy = {
-      announcementText:
-        siteCopy.announcementText.trim().slice(0, 150) ||
-        DEFAULT_SITE_COPY.announcementText,
-      brandName:
-        siteCopy.brandName.trim().slice(0, 60) || DEFAULT_SITE_COPY.brandName,
-      heroKicker: siteCopy.heroKicker.trim().slice(0, 120),
-      heroTitle:
-        siteCopy.heroTitle.trim().slice(0, 120) || DEFAULT_SITE_COPY.heroTitle,
-      heroDescription: siteCopy.heroDescription.trim().slice(0, 400),
-      heroImageUrl:
-        siteCopy.heroImageUrl.trim().slice(0, 1000) || HERO_IMAGE_URL,
-      confirmationNotice:
-        siteCopy.confirmationNotice.trim().slice(0, 300) ||
-        DEFAULT_SITE_COPY.confirmationNotice,
-    };
-
-    const cleanOverrides: ProductOverridesMap = {
-      chicken_jerky: {
-        name:
-          productOverrides.chicken_jerky.name.trim().slice(0, 60) ||
-          DEFAULT_PRODUCT_OVERRIDES.chicken_jerky.name,
-        subtitle: productOverrides.chicken_jerky.subtitle.trim().slice(0, 200),
-        ingredients: productOverrides.chicken_jerky.ingredients
-          .trim()
-          .slice(0, 120),
-        petSuitability: productOverrides.chicken_jerky.petSuitability
-          .trim()
-          .slice(0, 40),
-        imageUrl:
-          productOverrides.chicken_jerky.imageUrl.trim().slice(0, 1000) ||
-          DEFAULT_PRODUCT_OVERRIDES.chicken_jerky.imageUrl,
-      },
-      chicken_sweetpotato: {
-        name:
-          productOverrides.chicken_sweetpotato.name.trim().slice(0, 60) ||
-          DEFAULT_PRODUCT_OVERRIDES.chicken_sweetpotato.name,
-        subtitle: productOverrides.chicken_sweetpotato.subtitle
-          .trim()
-          .slice(0, 200),
-        ingredients: productOverrides.chicken_sweetpotato.ingredients
-          .trim()
-          .slice(0, 120),
-        petSuitability: productOverrides.chicken_sweetpotato.petSuitability
-          .trim()
-          .slice(0, 40),
-        imageUrl:
-          productOverrides.chicken_sweetpotato.imageUrl.trim().slice(0, 1000) ||
-          DEFAULT_PRODUCT_OVERRIDES.chicken_sweetpotato.imageUrl,
-      },
-      dried_anchovies: {
-        name:
-          productOverrides.dried_anchovies.name.trim().slice(0, 60) ||
-          DEFAULT_PRODUCT_OVERRIDES.dried_anchovies.name,
-        subtitle: productOverrides.dried_anchovies.subtitle
-          .trim()
-          .slice(0, 200),
-        ingredients: productOverrides.dried_anchovies.ingredients
-          .trim()
-          .slice(0, 120),
-        petSuitability: productOverrides.dried_anchovies.petSuitability
-          .trim()
-          .slice(0, 40),
-        imageUrl:
-          productOverrides.dried_anchovies.imageUrl.trim().slice(0, 1000) ||
-          DEFAULT_PRODUCT_OVERRIDES.dried_anchovies.imageUrl,
-      },
-      chicken_pumpkin: {
-        name:
-          productOverrides.chicken_pumpkin.name.trim().slice(0, 60) ||
-          DEFAULT_PRODUCT_OVERRIDES.chicken_pumpkin.name,
-        subtitle: productOverrides.chicken_pumpkin.subtitle
-          .trim()
-          .slice(0, 200),
-        ingredients: productOverrides.chicken_pumpkin.ingredients
-          .trim()
-          .slice(0, 120),
-        petSuitability: productOverrides.chicken_pumpkin.petSuitability
-          .trim()
-          .slice(0, 40),
-        imageUrl:
-          productOverrides.chicken_pumpkin.imageUrl.trim().slice(0, 1000) ||
-          DEFAULT_PRODUCT_OVERRIDES.chicken_pumpkin.imageUrl,
-      },
-    };
-
     try {
-      await setDoc(
-        doc(db, 'storeConfig', 'main'),
-        {
-          isAcceptingOrders: config.isAcceptingOrders,
-          batchMaxGrams: Math.round(config.batchMaxGrams),
-          batchUsedGrams: Math.round(config.batchUsedGrams),
-          currentBatchId: config.currentBatchId,
-          ...(config.lastOrderId ? { lastOrderId: config.lastOrderId } : {}),
-          rawUsage: config.rawUsage,
-          stockCounts: config.stockCounts || DEFAULT_STOCK_COUNTS,
-          siteCopy: cleanSiteCopy,
-          productOverrides: cleanOverrides,
-          shippingFee711: Math.round(config.shippingFee711),
-          bankInfo: config.bankInfo,
-          jkopayInfo: config.jkopayInfo,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-      setCmsSavedMsg('前台字句與照片已更新生效');
-      setTimeout(() => setCmsSavedMsg(null), 2800);
+      await persistCmsToFirestore(siteCopy, productOverrides);
+      setCmsSavedMsg('前台字句與照片已儲存並套用至前台！');
+      setTimeout(() => setCmsSavedMsg(null), 3200);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, 'storeConfig/main');
+      const msg = err instanceof Error ? err.message : String(err);
+      setCmsError(`儲存頁面字句與照片失敗：${msg}`);
+      console.error('Failed to save CMS settings:', err);
     } finally {
       setSavingCms(false);
     }
@@ -955,12 +1047,13 @@ export function AdminDashboard({
                         min={0}
                         max={9999}
                         value={stockCounts[p.id]}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          markConfigDirty();
                           setStockCounts((prev) => ({
                             ...prev,
                             [p.id]: Number(e.target.value),
-                          }))
-                        }
+                          }));
+                        }}
                         className="w-full px-3 py-2 rounded-xl border border-[#8AB17D]/60 bg-[#FAF8F5] text-sm font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#8AB17D]"
                       />
                     </label>
@@ -980,7 +1073,10 @@ export function AdminDashboard({
                   min={100}
                   max={50000}
                   value={batchMaxGrams}
-                  onChange={(e) => setBatchMaxGrams(Number(e.target.value))}
+                  onChange={(e) => {
+                    markConfigDirty();
+                    setBatchMaxGrams(Number(e.target.value));
+                  }}
                   className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                 />
               </label>
@@ -994,7 +1090,10 @@ export function AdminDashboard({
                   min={0}
                   max={500}
                   value={shippingFee711}
-                  onChange={(e) => setShippingFee711(Number(e.target.value))}
+                  onChange={(e) => {
+                    markConfigDirty();
+                    setShippingFee711(Number(e.target.value));
+                  }}
                   className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                 />
               </label>
@@ -1014,12 +1113,13 @@ export function AdminDashboard({
                       min={10}
                       max={1000}
                       value={rawUsage[p.id]}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        markConfigDirty();
                         setRawUsage((prev) => ({
                           ...prev,
                           [p.id]: Number(e.target.value),
-                        }))
-                      }
+                        }));
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                     />
                   </label>
@@ -1037,7 +1137,10 @@ export function AdminDashboard({
                   type="text"
                   maxLength={500}
                   value={bankInfo}
-                  onChange={(e) => setBankInfo(e.target.value)}
+                  onChange={(e) => {
+                    markConfigDirty();
+                    setBankInfo(e.target.value);
+                  }}
                   className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                 />
               </label>
@@ -1050,7 +1153,10 @@ export function AdminDashboard({
                   type="text"
                   maxLength={500}
                   value={jkopayInfo}
-                  onChange={(e) => setJkopayInfo(e.target.value)}
+                  onChange={(e) => {
+                    markConfigDirty();
+                    setJkopayInfo(e.target.value);
+                  }}
                   className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                 />
               </label>
@@ -1081,12 +1187,19 @@ export function AdminDashboard({
           <div className="border-b border-[#EFEAE1] pb-4 space-y-1">
             <div className="flex items-center gap-2 text-xs font-medium text-[#B85D19]">
               <ImageIcon className="w-4 h-4" />
-              <span>即時置換前台文字內容與商品 / 封面照片</span>
+              <span>上傳照片後會自動套用至前台；修改文字或圖片網址後請點擊下方「儲存頁面字句與照片」</span>
             </div>
             <h2 className="text-xl font-bold text-[#2D2620]">
               前台頁面字句與照片管理
             </h2>
           </div>
+
+          {cmsError && (
+            <div className="p-3.5 rounded-xl bg-[#FDF0ED] border border-[#E76F51]/60 text-sm text-[#8B3A2B] flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{cmsError}</span>
+            </div>
+          )}
 
           <form onSubmit={handleSaveCms} className="space-y-6">
             {/* Storefront Global Copy & Hero Image */}
@@ -1106,10 +1219,7 @@ export function AdminDashboard({
                     maxLength={150}
                     value={siteCopy.announcementText}
                     onChange={(e) =>
-                      setSiteCopy((prev) => ({
-                        ...prev,
-                        announcementText: e.target.value,
-                      }))
+                      updateSiteCopyField('announcementText', e.target.value)
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                   />
@@ -1124,10 +1234,7 @@ export function AdminDashboard({
                     maxLength={60}
                     value={siteCopy.brandName}
                     onChange={(e) =>
-                      setSiteCopy((prev) => ({
-                        ...prev,
-                        brandName: e.target.value,
-                      }))
+                      updateSiteCopyField('brandName', e.target.value)
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                   />
@@ -1142,10 +1249,7 @@ export function AdminDashboard({
                     maxLength={120}
                     value={siteCopy.heroKicker}
                     onChange={(e) =>
-                      setSiteCopy((prev) => ({
-                        ...prev,
-                        heroKicker: e.target.value,
-                      }))
+                      updateSiteCopyField('heroKicker', e.target.value)
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                   />
@@ -1160,10 +1264,7 @@ export function AdminDashboard({
                     maxLength={120}
                     value={siteCopy.heroTitle}
                     onChange={(e) =>
-                      setSiteCopy((prev) => ({
-                        ...prev,
-                        heroTitle: e.target.value,
-                      }))
+                      updateSiteCopyField('heroTitle', e.target.value)
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                   />
@@ -1178,10 +1279,7 @@ export function AdminDashboard({
                     maxLength={400}
                     value={siteCopy.heroDescription}
                     onChange={(e) =>
-                      setSiteCopy((prev) => ({
-                        ...prev,
-                        heroDescription: e.target.value,
-                      }))
+                      updateSiteCopyField('heroDescription', e.target.value)
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                   />
@@ -1196,10 +1294,7 @@ export function AdminDashboard({
                     maxLength={300}
                     value={siteCopy.confirmationNotice}
                     onChange={(e) =>
-                      setSiteCopy((prev) => ({
-                        ...prev,
-                        confirmationNotice: e.target.value,
-                      }))
+                      updateSiteCopyField('confirmationNotice', e.target.value)
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-[#DFD7CA] bg-[#FAF8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
                   />
@@ -1215,18 +1310,15 @@ export function AdminDashboard({
                 />
                 <div className="flex-1 space-y-2">
                   <div className="text-xs font-bold text-[#2D2620]">
-                    首頁主視覺封面照片（可貼上網址或直接上傳照片）
+                    首頁主視覺封面照片（直接上傳照片即自動套用，或貼上圖片網址後按儲存）
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
-                      maxLength={1000}
+                      maxLength={2000}
                       value={siteCopy.heroImageUrl}
                       onChange={(e) =>
-                        setSiteCopy((prev) => ({
-                          ...prev,
-                          heroImageUrl: e.target.value,
-                        }))
+                        updateSiteCopyField('heroImageUrl', e.target.value)
                       }
                       placeholder="輸入圖片網址 https://..."
                       className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#F4A261]"
@@ -1247,13 +1339,9 @@ export function AdminDashboard({
                     </label>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSiteCopy((prev) => ({
-                          ...prev,
-                          heroImageUrl: HERO_IMAGE_URL,
-                        }))
-                      }
-                      className="px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs text-[#5C5147] hover:text-[#2D2620] cursor-pointer whitespace-nowrap"
+                      disabled={uploadingSlot !== null}
+                      onClick={() => handleResetSlotImage('hero')}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs text-[#5C5147] hover:text-[#2D2620] cursor-pointer whitespace-nowrap disabled:opacity-50"
                     >
                       恢復預設
                     </button>
@@ -1291,10 +1379,11 @@ export function AdminDashboard({
                               maxLength={60}
                               value={ov.name}
                               onChange={(e) =>
-                                setProductOverrides((prev) => ({
-                                  ...prev,
-                                  [base.id]: { ...ov, name: e.target.value },
-                                }))
+                                updateProductOverrideField(
+                                  base.id,
+                                  'name',
+                                  e.target.value
+                                )
                               }
                               placeholder="商品名稱"
                               className="px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs font-bold text-[#2D2620]"
@@ -1304,13 +1393,11 @@ export function AdminDashboard({
                               maxLength={40}
                               value={ov.petSuitability}
                               onChange={(e) =>
-                                setProductOverrides((prev) => ({
-                                  ...prev,
-                                  [base.id]: {
-                                    ...ov,
-                                    petSuitability: e.target.value,
-                                  },
-                                }))
+                                updateProductOverrideField(
+                                  base.id,
+                                  'petSuitability',
+                                  e.target.value
+                                )
                               }
                               placeholder="適用對象（例：犬貓皆宜）"
                               className="px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs text-[#2D2620]"
@@ -1321,13 +1408,11 @@ export function AdminDashboard({
                             maxLength={120}
                             value={ov.ingredients}
                             onChange={(e) =>
-                              setProductOverrides((prev) => ({
-                                ...prev,
-                                [base.id]: {
-                                  ...ov,
-                                  ingredients: e.target.value,
-                                },
-                              }))
+                              updateProductOverrideField(
+                                base.id,
+                                'ingredients',
+                                e.target.value
+                              )
                             }
                             placeholder="主要原料"
                             className="w-full px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs text-[#2D2620]"
@@ -1340,10 +1425,11 @@ export function AdminDashboard({
                         maxLength={200}
                         value={ov.subtitle}
                         onChange={(e) =>
-                          setProductOverrides((prev) => ({
-                            ...prev,
-                            [base.id]: { ...ov, subtitle: e.target.value },
-                          }))
+                          updateProductOverrideField(
+                            base.id,
+                            'subtitle',
+                            e.target.value
+                          )
                         }
                         placeholder="商品簡介字句"
                         className="w-full px-3 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs text-[#2D2620]"
@@ -1352,13 +1438,14 @@ export function AdminDashboard({
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
-                          maxLength={1000}
+                          maxLength={2000}
                           value={ov.imageUrl}
                           onChange={(e) =>
-                            setProductOverrides((prev) => ({
-                              ...prev,
-                              [base.id]: { ...ov, imageUrl: e.target.value },
-                            }))
+                            updateProductOverrideField(
+                              base.id,
+                              'imageUrl',
+                              e.target.value
+                            )
                           }
                           placeholder="輸入圖片網址或上傳照片"
                           className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs"
@@ -1379,16 +1466,9 @@ export function AdminDashboard({
                         </label>
                         <button
                           type="button"
-                          onClick={() =>
-                            setProductOverrides((prev) => ({
-                              ...prev,
-                              [base.id]: {
-                                ...ov,
-                                imageUrl: base.imageUrl,
-                              },
-                            }))
-                          }
-                          className="px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs text-[#5C5147] hover:text-[#2D2620] cursor-pointer whitespace-nowrap"
+                          disabled={uploadingSlot !== null}
+                          onClick={() => handleResetSlotImage(base.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#DFD7CA] bg-white text-xs text-[#5C5147] hover:text-[#2D2620] cursor-pointer whitespace-nowrap disabled:opacity-50"
                         >
                           預設圖
                         </button>
@@ -1399,15 +1479,28 @@ export function AdminDashboard({
               </div>
             </div>
 
+            {cmsError && (
+              <div className="p-3.5 rounded-xl bg-[#FDF0ED] border border-[#E76F51]/60 text-sm text-[#8B3A2B] flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{cmsError}</span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="submit"
                 disabled={savingCms || uploadingSlot !== null}
-                className="px-5 py-2.5 rounded-xl bg-[#F4A261] text-[#2D2620] font-bold text-sm hover:bg-[#EE9247] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#F4A261] text-[#2D2620] font-bold text-sm hover:bg-[#EE9247] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
                 {savingCms ? '儲存中...' : '儲存頁面字句與照片'}
               </button>
+
+              {cmsHasUnsavedEdits && !savingCms && (
+                <span className="text-xs font-medium text-[#B85D19]">
+                  尚有未儲存的字句或網址變更，請點擊左側按鈕儲存
+                </span>
+              )}
 
               {cmsSavedMsg && (
                 <span className="inline-flex items-center gap-1 text-sm font-medium text-[#3E6B32]">

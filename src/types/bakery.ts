@@ -77,7 +77,7 @@ export const PRODUCTS: ProductSpec[] = [
     defaultRawGrams: 190,
     rawLabel: '每包耗用生肉',
     petSuitability: '犬貓皆宜',
-    imageUrl: '/src/assets/images/treat_chicken_jerky_1796952171093.jpg',
+    imageUrl: '/src/assets/images/treat_chicken_jerky_real_1797312068599.jpg',
     nutritionPer100g: {
       calories: '378.7 大卡',
       protein: '82.1g',
@@ -96,7 +96,7 @@ export const PRODUCTS: ProductSpec[] = [
     defaultRawGrams: 120,
     rawLabel: '每包耗用生肉',
     petSuitability: '犬貓皆宜',
-    imageUrl: '/src/assets/images/treat_chicken_sweetpotato_1796952171293.jpg',
+    imageUrl: '/src/assets/images/treat_chicken_sweetpotato_real_1797312069581.jpg',
     nutritionPer100g: {
       calories: '325 大卡',
       protein: '39.5g',
@@ -116,7 +116,7 @@ export const PRODUCTS: ProductSpec[] = [
     defaultRawGrams: 100,
     rawLabel: '烤箱佔比容量',
     petSuitability: '犬貓皆宜',
-    imageUrl: '/src/assets/images/treat_dried_anchovies_1796952170379.jpg',
+    imageUrl: '/src/assets/images/treat_dried_anchovies_real_1797312071030.jpg',
     nutritionPer100g: {
       calories: '335 大卡',
       protein: '69g',
@@ -135,7 +135,7 @@ export const PRODUCTS: ProductSpec[] = [
     defaultRawGrams: 120,
     rawLabel: '每包耗用生肉',
     petSuitability: '犬貓皆宜',
-    imageUrl: '/src/assets/images/treat_chicken_pumpkin_1796952170934.jpg',
+    imageUrl: '/src/assets/images/treat_chicken_pumpkin_real_1797312445803.jpg',
     nutritionPer100g: {
       calories: '445 大卡',
       protein: '82g',

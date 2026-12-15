@@ -83,7 +83,7 @@ service cloud.firestore {
         && copy.heroKicker is string && copy.heroKicker.size() <= 120
         && copy.heroTitle is string && copy.heroTitle.size() >= 1 && copy.heroTitle.size() <= 120
         && copy.heroDescription is string && copy.heroDescription.size() <= 400
-        && copy.heroImageUrl is string && copy.heroImageUrl.size() <= 1000
+        && copy.heroImageUrl is string && copy.heroImageUrl.size() <= 2000
         && copy.confirmationNotice is string && copy.confirmationNotice.size() >= 1 && copy.confirmationNotice.size() <= 300;
     }
 
@@ -95,7 +95,7 @@ service cloud.firestore {
         && item.subtitle is string && item.subtitle.size() <= 200
         && item.ingredients is string && item.ingredients.size() <= 120
         && item.petSuitability is string && item.petSuitability.size() <= 40
-        && item.imageUrl is string && item.imageUrl.size() <= 1000;
+        && item.imageUrl is string && item.imageUrl.size() <= 2000;
     }
 
     function isValidProductOverrides(po) {
